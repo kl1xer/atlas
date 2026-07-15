@@ -1,0 +1,459 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// NOTE: SQLite does not support native enums in Prisma, so ProjectStatus,
+// user Role and other categorical fields are stored as String and validated
+// at the application layer (see src/types/index.ts, src/lib/permissions.ts, src/lib/validations.ts)
+
+model User {
+  id         String   @id @default(cuid())
+  name       String
+  email      String   @unique
+  password   String
+  avatarUrl  String?
+  avatarColor String  @default("#4F7CFF")
+  role       String   @default("EMPLOYEE") // OWNER | ADMIN | MANAGER | EMPLOYEE
+  isBlocked  Boolean  @default(false)
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  projects            Project[]
+  projectMemberships  ProjectMember[]
+  sentInvites         Invite[]          @relation("InvitedBy")
+  conversationsAsA    Conversation[]    @relation("ConversationUserA")
+  conversationsAsB    Conversation[]    @relation("ConversationUserB")
+  groupMemberships    GroupMember[]
+  createdGroups       Group[]           @relation("GroupCreator")
+  messages            Message[]
+  messageReads        MessageRead[]
+  pinnedMessages       PinnedMessage[]
+  favoriteMessages    FavoriteMessage[]
+  activities          EmployeeActivity[]
+  typingIndicators    TypingIndicator[]
+  clients             Client[]
+  payouts             Payout[]          @relation("PayoutRecipient")
+  createdPayouts      Payout[]          @relation("PayoutCreator")
+  createdExpenses     Expense[]
+  assignedTasks       Task[]            @relation("TaskAssignee")
+  taskComments        TaskComment[]
+  calendarEvents      CalendarEvent[]
+}
+
+model Invite {
+  id          String   @id @default(cuid())
+  email       String
+  role        String   @default("EMPLOYEE")
+  token       String   @unique
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  invitedById String
+  invitedBy   User     @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([invitedById])
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model Project {
+  id           String        @id @default(cuid())
+  name         String
+  client       String
+  pricePerLead Float
+  status       String        @default("ACTIVE")
+  startDate    DateTime      @default(now())
+  notes        String?
+  color        String        @default("#4F7CFF")
+  isFavorite   Boolean       @default(false)
+  totalLeads   Int           @default(0)
+  totalRevenue Float         @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  clientId String?
+  clientRef Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  leadEntries LeadEntry[]
+  tags        ProjectTag[]
+  files       ProjectFile[]
+  members     ProjectMember[]
+  tasks       Task[]
+  expenses    Expense[]
+
+  @@index([userId])
+  @@index([clientId])
+}
+
+model LeadEntry {
+  id        String   @id @default(cuid())
+  quantity  Int
+  revenue   Float
+  createdAt DateTime @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model ProjectTag {
+  id    String @id @default(cuid())
+  label String
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model ProjectFile {
+  id        String   @id @default(cuid())
+  fileName  String
+  fileType  String
+  fileSize  Int
+  dataUrl   String
+  createdAt DateTime @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+// ---------------------------------------------------------------------------
+// Internal messaging (direct conversations + groups)
+// ---------------------------------------------------------------------------
+
+model Conversation {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  userAId String
+  userA   User   @relation("ConversationUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userBId String
+  userB   User   @relation("ConversationUserB", fields: [userBId], references: [id], onDelete: Cascade)
+
+  messages Message[]
+
+  @@unique([userAId, userBId])
+}
+
+model Group {
+  id          String   @id @default(cuid())
+  name        String
+  avatarColor String   @default("#8B5CF6")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdById String
+  createdBy   User   @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  members  GroupMember[]
+  messages Message[]
+}
+
+model GroupMember {
+  id       String   @id @default(cuid())
+  isAdmin  Boolean  @default(false)
+  joinedAt DateTime @default(now())
+
+  groupId String
+  group   Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id              String   @id @default(cuid())
+  content         String?
+  attachmentUrl   String?
+  attachmentName  String?
+  attachmentType  String?
+  attachmentSize  Int?
+  isEdited        Boolean  @default(false)
+  isDeleted       Boolean  @default(false)
+  isPinned        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  senderId String
+  sender   User   @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  conversationId String?
+  conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  groupId        String?
+  group          Group?        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  replyToId String?
+  replyTo   Message?  @relation("MessageReply", fields: [replyToId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replies   Message[] @relation("MessageReply")
+
+  forwardedFromId String?
+
+  reads     MessageRead[]
+  pins      PinnedMessage[]
+  favorites FavoriteMessage[]
+
+  @@index([conversationId])
+  @@index([groupId])
+  @@index([senderId])
+}
+
+model MessageRead {
+  id     String   @id @default(cuid())
+  readAt DateTime @default(now())
+
+  messageId String
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId])
+}
+
+model PinnedMessage {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  messageId      String
+  message        Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  conversationId String?
+  groupId        String?
+  pinnedById     String
+  pinnedBy       User    @relation(fields: [pinnedById], references: [id], onDelete: Cascade)
+
+  @@unique([messageId])
+}
+
+model FavoriteMessage {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  messageId String
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId])
+}
+
+model TypingIndicator {
+  id        String   @id @default(cuid())
+  updatedAt DateTime @updatedAt
+
+  userId         String
+  user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversationId String?
+  groupId        String?
+
+  @@unique([userId, conversationId, groupId])
+}
+
+// ---------------------------------------------------------------------------
+// Activity log
+// ---------------------------------------------------------------------------
+
+model EmployeeActivity {
+  id        String   @id @default(cuid())
+  action    String
+  meta      String?
+  ip        String?
+  device    String?
+  browser   String?
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Clients
+// ---------------------------------------------------------------------------
+
+model Client {
+  id          String   @id @default(cuid())
+  company     String
+  contactName String?
+  telegram    String?
+  discord     String?
+  email       String?
+  country     String?
+  currency    String   @default("USD")
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  projects Project[]
+  payments ClientPayment[]
+
+  @@index([userId])
+}
+
+model ClientPayment {
+  id        String   @id @default(cuid())
+  amount    Float
+  note      String?
+  paidAt    DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+}
+
+// ---------------------------------------------------------------------------
+// Finance: expenses (ad spend / costs) and employee payouts
+// ---------------------------------------------------------------------------
+
+model Expense {
+  id          String   @id @default(cuid())
+  description String
+  amount      Float
+  category    String   @default("OTHER") // AD_SPEND | SOFTWARE | SALARY | OTHER
+  date        DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([createdById])
+}
+
+model Payout {
+  id        String   @id @default(cuid())
+  amount    Float
+  note      String?
+  date      DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation("PayoutRecipient", fields: [userId], references: [id], onDelete: Cascade)
+
+  createdById String
+  createdBy   User   @relation("PayoutCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Task manager
+// ---------------------------------------------------------------------------
+
+model Task {
+  id          String    @id @default(cuid())
+  title       String
+  description String?
+  status      String    @default("TODO") // TODO | IN_PROGRESS | DONE
+  deadline    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  assigneeId String?
+  assignee   User?   @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  checklistItems TaskChecklistItem[]
+  attachments    TaskAttachment[]
+  comments       TaskComment[]
+
+  @@index([projectId])
+  @@index([assigneeId])
+}
+
+model TaskChecklistItem {
+  id       String  @id @default(cuid())
+  label    String
+  isDone   Boolean @default(false)
+  position Int     @default(0)
+
+  taskId String
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model TaskAttachment {
+  id        String   @id @default(cuid())
+  fileName  String
+  fileType  String
+  fileSize  Int
+  dataUrl   String
+  createdAt DateTime @default(now())
+
+  taskId String
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  content   String
+  createdAt DateTime @default(now())
+
+  taskId String
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+// ---------------------------------------------------------------------------
+// Calendar
+// ---------------------------------------------------------------------------
+
+model CalendarEvent {
+  id        String   @id @default(cuid())
+  title     String
+  type      String   @default("MEETING") // MEETING | REMINDER
+  date      DateTime
+  notes     String?
+  createdAt DateTime @default(now())
+
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([createdById])
+  @@index([date])
+}

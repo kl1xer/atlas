@@ -1,0 +1,10 @@
+node_modules
+.next
+.env
+*.db
+*.db-journal
+dev.db
+dev.db-journal
+.DS_Store
+npm-debug.log*
+next-env.d.ts
